@@ -2,9 +2,9 @@
 
 A custom lighting effect for the **NuPhy Gem80** keyboard: green "digital rain" that reacts to your typing, built on top of NuPhy's QMK firmware. Comes with a browser simulator that runs the exact same algorithm, and a small script to tune everything over USB without reflashing.
 
-[![Simulator screenshot: a Gem80 with green rain falling across the keys](docs/preview.png)](https://archangel-irk.github.io/gem80-keymap/?demo)
+[![Simulator screenshot: a Gem80 with green rain falling across the keys](docs/preview.png)](https://archangel-irk.github.io/gem80-keymap/)
 
-**[Try the simulator in your browser →](https://archangel-irk.github.io/gem80-keymap/?demo)**
+**[Try the simulator in your browser →](https://archangel-irk.github.io/gem80-keymap/)**
 
 ## What it does
 
