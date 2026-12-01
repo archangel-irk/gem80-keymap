@@ -1,0 +1,7 @@
+# Скрипты запускаются в WSL и Git Bash — переводы строк только LF, даже на Windows
+* text=auto eol=lf
+*.bin binary
+*.elf binary
+*.png binary
+*.pdf binary
+*.zip binary
