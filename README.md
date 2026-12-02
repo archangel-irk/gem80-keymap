@@ -52,6 +52,20 @@ Without `save` a change lasts until the keyboard is unplugged.
 
 Brightness, fall speed and colour are the keyboard's normal RGB settings, so the usual `Fn` shortcuts work too. The effect is number **43** in the effect list.
 
+## Sleep fix
+
+NuPhy's open source for the Gem80 is not the code their shipped firmware is built from, and its sleep handling is broken: when the keyboard goes to sleep (PC off or asleep, or 6 idle minutes on Bluetooth/2.4G) it cuts LED power and switches it back on 50 ms later, so the lights never go out. `Fn+]` (sleep on/off) only blinks and changes nothing. Any firmware built from that source has the bug, with or without the rain effect.
+
+This build patches `sleep.c`:
+
+- LEDs stay off while the keyboard sleeps and come back on the first keypress;
+- on cable the keyboard also wakes by itself when the PC is powered on or woken by something else;
+- `Fn+]` works again: it turns idle sleep off and on (sleep while the PC is off does not depend on it), as in the shipped firmware.
+
+One difference from the shipped firmware remains: the MCU is not put into stop mode, it only powers the LEDs down and tells the radio module to sleep. On cable this does not matter; on battery an idle keyboard drains faster than with the official firmware.
+
+`python -I -X utf8 via.py sleep` shows whether idle sleep is enabled, whether the LEDs are currently powered down and how long the keyboard has been idle.
+
 ## Building
 
 The effect lives in [`fw/overlay/`](fw/overlay/keyboards/nuphy/gem80/ansi) and is applied on top of NuPhy's QMK fork ([`nuphy-src/qmk_firmware`](https://github.com/nuphy-src/qmk_firmware), branch `nuphy-keyboards`, tested at commit `f1856912`).
@@ -68,7 +82,7 @@ bash fw/test/run-tests.sh   # host tests
 bash fw/build.sh matrix     # -> fw/out/gem80_matrix.bin
 ```
 
-`make-overlay.py` patches four of NuPhy's files (`rules.mk`, `side.c`, `rgb_matrix_user.inc`, `keymap.c`) and refuses to run if any of its edits no longer matches exactly once, so it fails loudly when upstream changes. The full diff against NuPhy's tree is in [`fw/matrix-rain.patch`](fw/matrix-rain.patch).
+`make-overlay.py` patches five of NuPhy's files (`rules.mk`, `side.c`, `sleep.c`, `rgb_matrix_user.inc`, `keymap.c`) and refuses to run if any of its edits no longer matches exactly once, so it fails loudly when upstream changes. The full diff against NuPhy's tree is in [`fw/matrix-rain.patch`](fw/matrix-rain.patch).
 
 A prebuilt image of the current version is in [`fw/out/gem80_matrix.bin`](fw/out/gem80_matrix.bin).
 
@@ -102,6 +116,7 @@ Because the core has no QMK dependencies, the same files compile on a PC for tes
 ### Tests
 
 - `fw/test/run-tests.sh` builds the core with `-Wall -Wextra -Wconversion -Werror` under AddressSanitizer and UBSan, soaks it for hundreds of thousands of ticks with edge-case and garbage inputs, and writes reference traces: a checksum of every output for each of 3000 frames.
+- The same script compiles the patched `sleep.c` against small stubs of the QMK environment ([`fw/test/sleep/`](fw/test/sleep)) and plays scenarios through it — cable with the PC on, PC switched off and on again, Bluetooth with and without a link, sleep disabled — checking when the LEDs are powered.
 - `fw/test/check-sim.py` runs the simulator page in headless Edge and compares its traces with the C ones frame by frame.
 
 ## The keymap part

@@ -101,10 +101,24 @@ static uint8_t *mr_cfg_field(uint8_t value_id) {
     }
 }
 
+// Состояние сна — значение 10, только чтение (via.py sleep). Нужно, чтобы проверять сон без глаз на клавиатуре.
+// Ответ: data[3] — биты: 0 сон по простою включён (Fn+]), 1 питание диодов снято, 2 спит до нажатия;
+//        data[4..5] — время без нажатий в сотых долях секунды (счётчик замирает на 65535).
+#define MR_VIA_SLEEP_STATE 10
+extern bool     f_usb_sleep;
+extern bool     f_wakeup_prepare;
+extern uint16_t no_act_time;
+
 // VIA: канал 0 (id_custom_channel). data = [команда, канал, номер значения, значение].
 // Любое значение 0..255 допустимо — ядро проверено на крайних сочетаниях,
 // неизвестный номер режима полоски или шильдика рисуется как режим по умолчанию.
 void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
+    if (length >= 6 && data[0] == id_custom_get_value && data[1] == id_custom_channel && data[2] == MR_VIA_SLEEP_STATE) {
+        data[3] = (uint8_t)((f_dev_sleep_enable ? 1 : 0) | ((f_usb_sleep || f_wakeup_prepare) ? 2 : 0) | (f_wakeup_prepare ? 4 : 0));
+        data[4] = (uint8_t)(no_act_time >> 8);
+        data[5] = (uint8_t)(no_act_time & 0xFF);
+        return;
+    }
     if (length >= 4 && data[1] == id_custom_channel) {
         uint8_t *field = mr_cfg_field(data[2]);
         switch (data[0]) {

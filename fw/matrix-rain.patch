@@ -360,10 +360,10 @@ index 0000000..dd4c20f
 +}
 diff --git a/keyboards/nuphy/gem80/ansi/matrix_rain_qmk.c b/keyboards/nuphy/gem80/ansi/matrix_rain_qmk.c
 new file mode 100755
-index 0000000..5099ef4
+index 0000000..ff76174
 --- /dev/null
 +++ b/keyboards/nuphy/gem80/ansi/matrix_rain_qmk.c
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,278 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// "Matrix rain" для NuPhy Gem80 — привязка ядра (matrix_rain.c) к QMK:
 +// отрисовка клавиш, полоски над Esc и шильдика, реакция на нажатия и Caps Lock.
@@ -467,10 +467,24 @@ index 0000000..5099ef4
 +    }
 +}
 +
++// Состояние сна — значение 10, только чтение (via.py sleep). Нужно, чтобы проверять сон без глаз на клавиатуре.
++// Ответ: data[3] — биты: 0 сон по простою включён (Fn+]), 1 питание диодов снято, 2 спит до нажатия;
++//        data[4..5] — время без нажатий в сотых долях секунды (счётчик замирает на 65535).
++#define MR_VIA_SLEEP_STATE 10
++extern bool     f_usb_sleep;
++extern bool     f_wakeup_prepare;
++extern uint16_t no_act_time;
++
 +// VIA: канал 0 (id_custom_channel). data = [команда, канал, номер значения, значение].
 +// Любое значение 0..255 допустимо — ядро проверено на крайних сочетаниях,
 +// неизвестный номер режима полоски или шильдика рисуется как режим по умолчанию.
 +void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
++    if (length >= 6 && data[0] == id_custom_get_value && data[1] == id_custom_channel && data[2] == MR_VIA_SLEEP_STATE) {
++        data[3] = (uint8_t)((f_dev_sleep_enable ? 1 : 0) | ((f_usb_sleep || f_wakeup_prepare) ? 2 : 0) | (f_wakeup_prepare ? 4 : 0));
++        data[4] = (uint8_t)(no_act_time >> 8);
++        data[5] = (uint8_t)(no_act_time & 0xFF);
++        return;
++    }
 +    if (length >= 4 && data[1] == id_custom_channel) {
 +        uint8_t *field = mr_cfg_field(data[2]);
 +        switch (data[0]) {
@@ -971,3 +985,82 @@ index 3f3a1e7..f7980dc 100644
  
      if (timer_elapsed32(side_refresh_time) > 50) {
          side_refresh_time = timer_read32();
+diff --git a/keyboards/nuphy/gem80/ansi/sleep.c b/keyboards/nuphy/gem80/ansi/sleep.c
+index 7889092..1b22b6a 100644
+--- a/keyboards/nuphy/gem80/ansi/sleep.c
++++ b/keyboards/nuphy/gem80/ansi/sleep.c
+@@ -13,13 +13,17 @@ extern bool            f_wakeup_prepare;
+ 
+ uint8_t uart_send_cmd(uint8_t cmd, uint8_t ack_cnt, uint8_t delayms);
+ 
++// Правки относительно исходников NuPhy описаны в fw/make-overlay.py, проверяются fw/test/sleep/sleep_test.c.
++// f_usb_sleep: диоды погашены по простою при работающем ПК (кабель). Читается из matrix_rain_qmk.c.
++bool f_usb_sleep = 0;
++
+ /**
+  * @brief  Sleep Handle.
+  */
+ void Sleep_Handle(void) {
+     static uint32_t delay_step_timer = 0;
+     static uint8_t  usb_suspend_debounce;
+-    static bool f_usb_sleep = 0;
++    static uint8_t usb_resume_debounce = 0;
+ 
+     /* 50ms interval */
+     if (timer_elapsed32(delay_step_timer) < 50) return;
+@@ -40,7 +44,8 @@ void Sleep_Handle(void) {
+         setPinInput(DRIVER_SIDE_CS_PIN);
+ 
+         f_wakeup_prepare = 1;
+-    } else if(f_usb_sleep) {
++    } else if (f_usb_sleep || f_wakeup_prepare) {
++        // f_wakeup_prepare: уснули и ждём нажатия — питание диодов не возвращаем
+         setPinInput(DRIVER_LED_CS_PIN);
+         setPinInput(DRIVER_SIDE_CS_PIN); 
+     } else {
+@@ -50,6 +55,16 @@ void Sleep_Handle(void) {
+         writePinLow(DRIVER_SIDE_CS_PIN);        
+     }
+ 
++    // ПК включили или разбудили не с клавиатуры: шина секунду активна — просыпаемся вместе с ним
++    if (f_wakeup_prepare && dev_info.link_mode == LINK_USB && USB_DRIVER.state == USB_ACTIVE) {
++        if (++usb_resume_debounce >= 20) {
++            usb_resume_debounce = 0;
++            no_act_time         = 0;
++        }
++    } else {
++        usb_resume_debounce = 0;
++    }
++
+     if (f_wakeup_prepare && (no_act_time < 10)) {
+         f_wakeup_prepare = 0;
+         writePinHigh(DC_BOOST_PIN);
+@@ -63,7 +78,7 @@ void Sleep_Handle(void) {
+ 
+         if (dev_info.link_mode == LINK_USB) {
+             #define USB_GETSTATUS_REMOTE_WAKEUP_ENABLED (2U)
+-            if ((USB_DRIVER.status & USB_GETSTATUS_REMOTE_WAKEUP_ENABLED) ) {
++            if ((USB_DRIVER.status & USB_GETSTATUS_REMOTE_WAKEUP_ENABLED) && USB_DRIVER.state == USB_SUSPENDED) {
+                 usb_lld_wakeup_host(&USB_DRIVER);
+                 wait_ms(50);
+                 uint8_t timeout = 10;
+@@ -89,7 +104,7 @@ void Sleep_Handle(void) {
+         } else {
+             usb_suspend_debounce = 0;
+ 
+-        if (no_act_time >= SLEEP_TIME_DELAY) {
++        if (f_dev_sleep_enable && no_act_time >= SLEEP_TIME_DELAY) {
+             f_usb_sleep = 1;
+         } else {
+             f_usb_sleep = 0;
+@@ -97,7 +112,9 @@ void Sleep_Handle(void) {
+         }
+     } else {
+         f_usb_sleep = 0;
+-        if (dev_info.rf_state == RF_CONNECT) {
++        if (!f_dev_sleep_enable) {
++            // сон выключен: ни по простою, ни по потере связи не засыпаем
++        } else if (dev_info.rf_state == RF_CONNECT) {
+             if (no_act_time >= SLEEP_TIME_DELAY) {
+                 f_goto_sleep = 1;
+             }

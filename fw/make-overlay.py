@@ -74,6 +74,53 @@ patch(f"{KB}/keymaps/via/rgb_matrix_user.inc", [
      "#endif // RGB_MATRIX_CUSTOM_EFFECT_IMPLS"),
 ])
 
+# Сон. В открытых исходниках NuPhy он сломан (в заводской 2.1.5 код другой): после засыпания следующий же
+# проход включал питание диодов обратно, Fn+] ни на что не влиял. Проверяется тестом fw/test/sleep_test.c.
+patch(f"{KB}/sleep.c", [
+    # флаг "погашено по простою на кабеле" — наружу, чтобы состояние сна читалось по VIA (matrix_rain_qmk.c)
+    ("uint8_t uart_send_cmd(uint8_t cmd, uint8_t ack_cnt, uint8_t delayms);\n",
+     "uint8_t uart_send_cmd(uint8_t cmd, uint8_t ack_cnt, uint8_t delayms);\n"
+     "\n"
+     "// Правки относительно исходников NuPhy описаны в fw/make-overlay.py, проверяются fw/test/sleep/sleep_test.c.\n"
+     "// f_usb_sleep: диоды погашены по простою при работающем ПК (кабель). Читается из matrix_rain_qmk.c.\n"
+     "bool f_usb_sleep = 0;\n"),
+    ("    static bool f_usb_sleep = 0;\n",
+     "    static uint8_t usb_resume_debounce = 0;\n"),
+    # главная ошибка: уснули (f_wakeup_prepare) — диоды остаются без питания до пробуждения
+    ("    } else if(f_usb_sleep) {\n",
+     "    } else if (f_usb_sleep || f_wakeup_prepare) {\n"
+     "        // f_wakeup_prepare: уснули и ждём нажатия — питание диодов не возвращаем\n"),
+    # ПК включили или разбудили не с клавиатуры: шина USB снова активна — просыпаемся вместе с ним,
+    # как заводская прошивка. Секунда выдержки — чтобы не дёргаться на переходах шины при загрузке ПК.
+    ("    if (f_wakeup_prepare && (no_act_time < 10)) {\n",
+     "    // ПК включили или разбудили не с клавиатуры: шина секунду активна — просыпаемся вместе с ним\n"
+     "    if (f_wakeup_prepare && dev_info.link_mode == LINK_USB && USB_DRIVER.state == USB_ACTIVE) {\n"
+     "        if (++usb_resume_debounce >= 20) {\n"
+     "            usb_resume_debounce = 0;\n"
+     "            no_act_time         = 0;\n"
+     "        }\n"
+     "    } else {\n"
+     "        usb_resume_debounce = 0;\n"
+     "    }\n"
+     "\n"
+     "    if (f_wakeup_prepare && (no_act_time < 10)) {\n"),
+    # будить хост сигналом resume можно только когда шина действительно спит
+    ("            if ((USB_DRIVER.status & USB_GETSTATUS_REMOTE_WAKEUP_ENABLED) ) {\n",
+     "            if ((USB_DRIVER.status & USB_GETSTATUS_REMOTE_WAKEUP_ENABLED) && USB_DRIVER.state == USB_SUSPENDED) {\n"),
+    # Fn+] (f_dev_sleep_enable) выключает сон по простою — как в заводской прошивке.
+    # Сон при выключенном или спящем ПК (USB suspend) от этого переключателя не зависит — тоже как в заводской.
+    ("        if (no_act_time >= SLEEP_TIME_DELAY) {\n"
+     "            f_usb_sleep = 1;\n",
+     "        if (f_dev_sleep_enable && no_act_time >= SLEEP_TIME_DELAY) {\n"
+     "            f_usb_sleep = 1;\n"),
+    ("        f_usb_sleep = 0;\n"
+     "        if (dev_info.rf_state == RF_CONNECT) {\n",
+     "        f_usb_sleep = 0;\n"
+     "        if (!f_dev_sleep_enable) {\n"
+     "            // сон выключен: ни по простою, ни по потере связи не засыпаем\n"
+     "        } else if (dev_info.rf_state == RF_CONNECT) {\n"),
+])
+
 keymap = original(f"{KB}/keymaps/via/keymap.c")
 assert "process_record_user" not in keymap
 (OVERLAY / KB / "keymaps/via/keymap.c").write_bytes((keymap.rstrip("\n") + """
